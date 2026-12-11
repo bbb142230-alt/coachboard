@@ -276,4 +276,85 @@ screen.addEventListener('submit', event => {
     });
   }
 });
+
+// 4. 실기기록 입력과 종목별 그래프
+let recordStudent = '';
+let recordSport = 'jump';
+
+function chart(records, unit) {
+  if (!records.length) return empty('선택한 학생과 종목의 기록이 없습니다.');
+  const values = records.map(record => record.value);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const first = Date.parse(records[0].date);
+  const last = Date.parse(records.at(-1).date);
+  const points = records.map(record => [
+    first === last ? 290 : 32 + 516 * (Date.parse(record.date) - first) / (last - first),
+    low === high ? 87 : 140 - 106 * (record.value - low) / (high - low),
+  ]);
+  const pointList = points.map(point => point.join(',')).join(' ');
+  const dots = points.map(([x, y], index) => `<circle cx="${x}" cy="${y}" r="4" fill="#2455cc">
+    <title>${records[index].date} · ${records[index].value} ${unit}</title></circle>`).join('');
+  return `<svg class="chart" viewBox="0 0 580 174" role="img" aria-label="날짜별 기록 변화 그래프">
+    <path d="M32 34H548 M32 87H548 M32 140H548" stroke="#ccd9ef" fill="none"/>
+    <polyline points="${pointList}" fill="none" stroke="#2455cc" stroke-width="3"/>
+    ${dots}
+  </svg><p class="muted">${records[0].date} ~ ${records.at(-1).date} · 범위 ${low} ~ ${high} ${unit}</p>`;
+}
+
+function records() {
+  if (!data.students.length) return panel('실기기록', '<a href="#students">학생을 먼저 등록하세요.</a>');
+  const student = recordStudent || data.students[0].id;
+  const [label, unit] = sports[recordSport];
+  const selected = data.records.filter(item => item.studentId === student && item.sport === recordSport)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const latest = selected.at(-1);
+  const best = selected.reduce((bestSoFar, current) => {
+    if (!bestSoFar) return current;
+    return (recordSport === 'sprint' ? current.value < bestSoFar.value : current.value > bestSoFar.value)
+      ? current : bestSoFar;
+  }, null);
+  return panel('기록 입력', `<form id="record-form">
+    <label>학생<select id="record-student" name="student">${studentOptions(student)}</select></label>
+    <label>종목<select id="record-sport" name="sport">${sportOptions(recordSport)}</select></label>
+    <label>측정일<input type="date" name="date" required min="2000-01-01" max="${today()}" value="${today()}"></label>
+    <label>기록 (${unit})<input type="number" name="value" required step="0.01"
+      min="${recordSport === 'reach' ? -100 : 0.01}" max="10000"></label>
+    <button>기록 저장</button><p class="feedback" role="status"></p></form>
+    <p class="muted">같은 학생·종목·측정일의 기록을 저장하면 해당 날짜의 값이 갱신됩니다.</p>`) +
+    panel(`${escapeHTML(studentName(student))} · ${label}`, latest
+      ? `<p>최근 <strong>${latest.value} ${unit}</strong> · 최고 <strong>${best.value} ${unit}</strong></p>` + chart(selected, unit)
+      : chart(selected, unit)) +
+    panel('측정 내역', list([...selected].reverse().map(record =>
+      `<li><span>${record.date}</span><strong>${record.value} ${unit}</strong></li>`), '등록된 기록이 없습니다.'));
+}
+
+views.records[2] = records;
+screen.addEventListener('change', event => {
+  if (event.target.id === 'record-student') recordStudent = event.target.value;
+  else if (event.target.id === 'record-sport') recordSport = event.target.value;
+  else return;
+  const form = event.target.form;
+  const date = form.elements.date.value;
+  const value = form.elements.value.value;
+  render();
+  const updated = document.querySelector('#record-form');
+  updated.elements.date.value = date;
+  if (event.target.id === 'record-student') updated.elements.value.value = value;
+  document.getElementById(event.target.id).focus();
+});
+
+screen.addEventListener('submit', event => {
+  if (event.target.id !== 'record-form') return;
+  event.preventDefault();
+  const fields = new FormData(event.target);
+  const entry = { studentId: fields.get('student'), sport: fields.get('sport'),
+    date: fields.get('date'), value: Number(fields.get('value')) };
+  save(next => {
+    const index = next.records.findIndex(record => record.studentId === entry.studentId &&
+      record.sport === entry.sport && record.date === entry.date);
+    if (index === -1) next.records.push(entry);
+    else next.records[index] = entry;
+  });
+});
 render();
