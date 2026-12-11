@@ -357,4 +357,72 @@ screen.addEventListener('submit', event => {
     else next.records[index] = entry;
   });
 });
+
+// 5. 실시간 날씨 조회
+const locations = {
+  knsu: ['한국체대 · 서울 송파', 37.521, 127.131],
+  uijeongbu: ['의정부', 37.738, 127.034],
+  gangneung: ['강릉', 37.752, 128.876],
+};
+let locationKey = 'knsu';
+let weatherRequest;
+
+function weatherPanel() {
+  return panel('훈련 지역 날씨', `<div class="controls">
+    <label>훈련 지역<select id="weather-location">${options(
+      Object.entries(locations).map(([key, [name]]) => [key, name]), locationKey)}</select></label>
+    <button type="button" id="weather-refresh" class="secondary">새로고침</button></div>
+    <div id="weather-result" class="weather" aria-live="polite"></div>
+    <small>모델 기반 현재 날씨 · 한국 시간 · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></small>`);
+}
+
+async function loadWeather() {
+  weatherRequest?.abort();
+  const result = document.querySelector('#weather-result');
+  if (!result) return;
+  const request = new AbortController();
+  weatherRequest = request;
+  const timeout = setTimeout(() => request.abort('timeout'), 9000);
+  const [, latitude, longitude] = locations[locationKey];
+  const params = new URLSearchParams({
+    latitude, longitude, current: 'temperature_2m,precipitation',
+    hourly: 'precipitation_probability', forecast_days: 2, timezone: 'Asia/Seoul',
+  });
+  result.textContent = '날씨를 불러오는 중…';
+  try {
+    const response = await fetch('https://api.open-meteo.com/v1/forecast?' + params, { signal: request.signal });
+    if (!response.ok) throw new Error('Weather HTTP ' + response.status);
+    const { current, hourly } = await response.json();
+    if (!current?.time || !Number.isFinite(current.temperature_2m) || !Number.isFinite(current.precipitation)) {
+      throw new Error('Weather data missing');
+    }
+    const upcoming = (hourly?.time || []).map((time, index) => [time, hourly.precipitation_probability[index]])
+      .filter(([time, probability]) => time > current.time && Number.isFinite(probability)).slice(0, 3);
+    const forecast = upcoming.map(([time, probability]) =>
+      `${time.slice(5, 10)} ${time.slice(11, 16)} ${probability}%`).join(' · ');
+    result.innerHTML = `<p><strong>${current.temperature_2m} °C</strong> · 강수량 <strong>${current.precipitation} mm</strong></p>
+      <p class="muted">${escapeHTML(current.time.replace('T', ' '))} 기준</p>
+      <p>다음 시간대 강수확률 · ${forecast || '자료 없음'}</p>`;
+  } catch {
+    if (result.isConnected && weatherRequest === request &&
+        (!request.signal.aborted || request.signal.reason === 'timeout')) {
+      result.textContent = '날씨를 불러오지 못했습니다. 새로고침으로 다시 시도하세요.';
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+views.home[2] = () => dashboard(weatherPanel());
+window.addEventListener('hashchange', loadWeather);
+screen.addEventListener('change', event => {
+  if (event.target.id === 'weather-location') locationKey = event.target.value;
+  else if (event.target.id !== 'dashboard-student') return;
+  loadWeather();
+});
+screen.addEventListener('click', event => {
+  if (event.target.id === 'weather-refresh') loadWeather();
+});
+
 render();
+loadWeather();
